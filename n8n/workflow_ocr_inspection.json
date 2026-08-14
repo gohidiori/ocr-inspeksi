@@ -1,0 +1,235 @@
+{
+  "name": "OCR Inspeksi Conveyor & Mining Equipment",
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "interval": 300,
+        "executeOnce": false
+      },
+      "id": "trigger",
+      "name": "Trigger Tiap 5 Menit",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "path": "/data/inbox",
+        "options": {
+          "extensions": ".jpg,.jpeg,.png"
+        }
+      },
+      "id": "watcher",
+      "name": "List Foto Baru",
+      "type": "n8n-nodes-base.readBinaryFile",
+      "typeVersion": 1,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nreturn items.map(i => ({\n  json: {\n    image_base64: i.json.data,\n    file_name: i.json.fileName,\n    equipment_hint: 'conveyor'\n  }\n}));"
+      },
+      "id": "prepare",
+      "name": "Encode & Tandai Hint",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://fastapi:8000/ocr",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { image_base64: $json.image_base64, equipment_hint: $json.equipment_hint } }}",
+        "options": {
+          "timeout": 60000,
+          "response": {
+            "fullResponse": false
+          }
+        }
+      },
+      "id": "call-ocr",
+      "name": "Panggil OCR API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [840, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.needs_human_review }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "branch-review",
+      "name": "Perlu Review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1040, 300]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "schema": {
+          "columns": {
+            "request_id": "={{ $json.request_id }}",
+            "jenis": "={{ $json.fields.jenis }}",
+            "jalur": "={{ $json.fields.jalur }}",
+            "area": "={{ $json.fields.area }}",
+            "lokasi": "={{ $json.fields.lokasi }}",
+            "keterangan": "={{ $json.fields.keterangan }}",
+            "pengukuran": "={{ JSON.stringify($json.fields.pengukuran.raw) }}",
+            "tanggal_jam": "={{ $json.fields.tanggal_jam }}",
+            "confidence": "={{ $json.confidence }}",
+            "needs_review": "={{ $json.needs_human_review }}",
+            "warnings": "={{ $json.warnings.join('; ') }}",
+            "file_name": "={{ $('Encode & Tandai Hint').item.json.file_name }}",
+            "created_at": "={{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "postgres",
+      "name": "Insert Postgres",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1280, 200]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $env.ALERT_CHAT_ID }}",
+        "text": "=@review 📋 Foto {{ $json.file_name }} perlu review manual. Confidence: {{ $json.confidence }}. Warning: {{ $json.warnings.join(', ') }}",
+        "additionalFields": {}
+      },
+      "id": "alert-wa",
+      "name": "Alert WhatsApp Reviewer",
+      "type": "n8n-nodes-base.whatsApp",
+      "typeVersion": 1,
+      "position": [1280, 400]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "bodyContentType": "json",
+        "jsonBody": "={{ { text: `⚠️ Confidence ${$json.confidence} untuk foto ${$json.file_name}: ${$json.warnings.join('; ')}` } }}",
+        "options": {}
+      },
+      "id": "alert-slack",
+      "name": "Alert Slack (opsional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1480, 400]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "bucket": "={{ $env.ARCHIVE_BUCKET }}",
+        "fileName": "=/inspeksi/{{ $('Encode & Tandai Hint').item.json.file_name }}",
+        "dataPropertyName": "image_base64"
+      },
+      "id": "archive",
+      "name": "Arsip Foto + Metadata",
+      "type": "n8n-nodes-base.s3",
+      "typeVersion": 1,
+      "position": [1480, 200]
+    }
+  ],
+  "connections": {
+    "Trigger Tiap 5 Menit": {
+      "main": [
+        [
+          {
+            "node": "List Foto Baru",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List Foto Baru": {
+      "main": [
+        [
+          {
+            "node": "Encode & Tandai Hint",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Encode & Tandai Hint": {
+      "main": [
+        [
+          {
+            "node": "Panggil OCR API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Panggil OCR API": {
+      "main": [
+        [
+          {
+            "node": "Perlu Review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Perlu Review?": {
+      "main": [
+        [
+          {
+            "node": "Insert Postgres",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Arsip Foto + Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert WhatsApp Reviewer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Insert Postgres",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alert WhatsApp Reviewer": {
+      "main": [
+        [
+          {
+            "node": "Alert Slack (opsional)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

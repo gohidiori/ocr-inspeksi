@@ -1,0 +1,41 @@
+{
+  "view": {
+    "type": "image",
+    "sources": [
+      { "type": "local", "path": "/label-studio/training/images" }
+    ]
+  },
+  "annotations": [
+    {
+      "id": "ocr-regions",
+      "type": "RectangleLabels",
+      "name": "Daftar Field Terprint",
+      "labels": [
+        { "name": "jenis" },
+        { "name": "jalur" },
+        { "name": "area" },
+        { "name": "lokasi" },
+        { "name": "keterangan" },
+        { "name": "pengukuran" },
+        { "name": "tanggal_jam" }
+      ]
+    },
+    {
+      "id": "transcription",
+      "type": "TextArea",
+      "name": "Isi Field",
+      "toText": "Transcripsi isi dari region terpilih",
+      "perRegion": true,
+      "required": false,
+      "editable": true
+    },
+    {
+      "id": "confidence",
+      "type": "Rating",
+      "name": "Confidence Annotator",
+      "maxRating": 5,
+      "required": false,
+      "perRegion": true
+    }
+  ]
+}
